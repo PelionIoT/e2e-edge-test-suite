@@ -7,7 +7,7 @@
 .DEFAULT_GOAL := help
 
 # The template's version; testing-dashboard shows it per repo. Bump it on every template change.
-NUCLOUD_VERSION  := 1.1.22
+NUCLOUD_VERSION  := 1.1.23
 
 # Set by CI to the run number; empty for a local build (tag -nucloud.dev.<commit>)
 BUILD_NUMBER     ?=
@@ -37,7 +37,7 @@ images:  ## List the images this repo builds and the tag each gets
 	@./makehelp-nucloud.sh images
 
 .PHONY: prereqs
-prereqs:  ## Check host tools, the Docker runtime, izmachine and each cloud's credentials, one line per check
+prereqs:  ## Check host tools, the Docker runtime, izmm and each cloud's credentials, one line per check
 	@./makehelp-nucloud.sh prereqs
 
 ##@ Build
