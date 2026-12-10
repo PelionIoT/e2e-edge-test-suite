@@ -7,7 +7,7 @@
 .DEFAULT_GOAL := help
 
 # The template's version; testing-dashboard shows it per repo. Bump it on every template change.
-NUCLOUD_VERSION  := 1.1.23
+NUCLOUD_VERSION  := 1.2.0
 
 # Set by CI to the run number; empty for a local build (tag -nucloud.dev.<commit>)
 BUILD_NUMBER     ?=
@@ -39,6 +39,10 @@ images:  ## List the images this repo builds and the tag each gets
 .PHONY: prereqs
 prereqs:  ## Check host tools, the Docker runtime, izmm and each cloud's credentials, one line per check
 	@./makehelp-nucloud.sh prereqs
+
+.PHONY: install
+install:  ## Prepare this workstation for this repository: ./setup.sh, then the repository's own install rule
+	@./makehelp-nucloud.sh install
 
 ##@ Build
 
@@ -102,7 +106,7 @@ image-load:  ## Import the images into the stage VM: MACHINE=<stage> (k3s ctr im
 	@./makehelp-nucloud.sh image-load
 
 .PHONY: stage-check
-stage-check:  ## Check the stage VM answers and its kubeconfig can be fetched: MACHINE=<stage>
+stage-check:  ## Check that the stage Kubernetes API answers using its kubeconfig: MACHINE=<stage>
 	@./makehelp-nucloud.sh stage-check
 
 .PHONY: kubeconfig
