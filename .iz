@@ -1,5 +1,5 @@
 [extends.clouds]
-location = { git = "https://github.com/IzumaNetworks/nucloud.git", rev = "9fab509f6ce4edcb0992c3926cc705535ceb4abe", path = "templates/iz" }
+location = { git = "https://github.com/IzumaNetworks/nucloud.git", rev = "e3e8c9ccc19c2cbfe404afb6bd2046e02625069a", path = "templates/iz" }
 
 [machine.k3s-ed.facts]
 "cloud.api_key" = { required_for = "api_key", secret = true }

@@ -126,13 +126,12 @@ command never builds, pulls or pushes images. `make deploy` rejects
 
 `deploy` finds the stage's Incus remote and instance in `.iz`, which every repo
 carries. `.iz` defines the shared clouds: the K3s clouds `k3s-ed`, `k3s-trav-c`
-and `k3s-golden` and the Kubernetes (k8s) cloud `staging`, all on the `D71`
-remote, and lists `k3s-golden` and `staging` under `[nucloud] production`:
+and `k3s-golden` and the Kubernetes (k8s) cloud `staging` on the `D71` remote,
+and the K3s cloud `k3s-cypress` on the `cypressLinux` remote. It lists `k3s-golden` and `staging` under `[nucloud] production`:
 `deploy`, `deploy-only` and `image-load` refuse a production stage and leave
 it out of the list, while `running`, `stage-check` and `kubeconfig` read it.
-`.izlocal` beside it holds private machines, such as `k3s-cypress` on the
-`cypressLinux` remote, and local overrides; it is never committed, and is
-created once from the template and left as you edit it. izmm reads
+`.izlocal` beside it holds private machines and local overrides; it is never
+committed, and is created once from the template and left as you edit it. izmm reads
 `~/.config/izmm/global.iz`, then `.iz`, then `.izlocal`; a later file
 replaces an earlier one field by field. The helper reads the same files as
 structured TOML (`nucloud-cloud.py`): a stage is a top-level

@@ -53,6 +53,10 @@ class Problem(Exception):
     pass
 
 
+class NotHeld(Problem):
+    """This host was never given access to the stage."""
+
+
 def definition_view(root, view, bare=False):
     args = ['izmm', 'definition', 'show', '--view', view, '--format', 'json']
     if bare:
@@ -195,7 +199,7 @@ def facts(cloud):
         r = subprocess.run(['izmm', 'fact', 'list', cloud, '--format', 'json'],
                            capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
         if r.returncode:
-            raise Problem('izmm fact list ' + cloud + ' failed')
+            raise Problem('izmm fact list ' + cloud + ' failed: ' + ((r.stderr.strip().splitlines() or ['no detail'])[0]))
         _FACTS[cloud] = {row['name']: row for row in json.loads(r.stdout or '{}').get('facts', [])}
     return _FACTS[cloud]
 
@@ -296,15 +300,28 @@ def socks_port(cloud):
     return 11000 + zlib.crc32(cloud.encode()) % 800
 
 
+# This host's room secrets per stage: the encrypted izmm fact each is held in, keyed by the
+# owner-only file that delivers it. Nucloud setup moves a delivered file into its fact.
+ROOM_SECRETS = {'exonet.yaml': 'exonet.bundle', 'upload-token': 'exonet.upload_token', 'kubeconfig': 'exonet.kubeconfig'}
+
+
+def room_secret(cloud, name):
+    """The stage's room secret from its encrypted izmm fact, or None."""
+    try:
+        return read_fact(cloud, ROOM_SECRETS[name], secret=True).strip() or None
+    except FileNotFoundError:
+        return None  # izmm is not installed
+
+
 def membership(cloud, name):
-    """This host's room membership file for a stage (exonet.yaml or upload-token), or None.
-    `make stage-member` in Nucloud writes them; a file others can read is refused."""
+    """This host's room membership value for a stage (exonet.yaml or upload-token), or None.
+    A delivered file is the newest issue and wins over the fact; a file others can read is refused."""
     if Path(cloud).name != cloud or cloud in ('', '.', '..'):
         raise Problem('invalid stage name')
     base = Path(os.environ.get('NUCLOUD_STAGE_CONFIG', Path.home() / '.config' / 'nucloud' / 'stages'))
     path = base / cloud / name
     if not path.is_file():
-        return None
+        return room_secret(cloud, name)
     if path.stat().st_mode & 0o077:
         raise Problem(f'{path} must be readable by its owner only (chmod 600)')
     return path.read_text().strip()
@@ -345,7 +362,7 @@ def upload(cloud, src=None, root='.'):
     token = membership(cloud, 'upload-token')
     if not token:
         raise Problem(f'no membership for {cloud} on this host; on the management workstation run: '
-                      f'make stage-member MACHINE={cloud} FOR=<this host>')
+                      f'make stage-admit MACHINE={cloud} FOR=<this host>')
     host, _, dport = receiver.rpartition(':')
     src = src or sys.stdin.buffer
     with tempfile.TemporaryFile() as spool:
@@ -380,13 +397,34 @@ def upload(cloud, src=None, root='.'):
     return text
 
 
+def room_declared(cloud, root='.'):
+    return all(machines(root).get(cloud, {}).get('facts', {}).get(name) for name in ROOM_FACTS)
+
+
+def private_file(name, text):
+    """An owner-only file that holds a secret for the life of this process."""
+    import atexit
+    import shutil
+    d = tempfile.mkdtemp(prefix='nucloud-kc-')
+    atexit.register(shutil.rmtree, d, ignore_errors=True)
+    path = Path(d) / name
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w') as f:
+        f.write(text)
+    return path
+
+
 def local_kubeconfig(cloud):
     """Return the operator's stage-specific Kubernetes configuration, when present."""
     if Path(cloud).name != cloud or cloud in ('', '.', '..'):
         raise Problem('invalid stage name')
     path = Path.home() / '.kube' / 'nucloud' / cloud
     if not path.is_file():
-        return None
+        if not room_declared(cloud):
+            return None
+        text = room_secret(cloud, 'kubeconfig')
+        if not text:
+            return None
+        path = private_file(cloud, text + '\n')
     r = subprocess.run(['kubectl', '--kubeconfig', str(path), 'config', 'current-context'],
                        capture_output=True, text=True, timeout=10)
     if r.returncode or r.stdout.strip() != cloud:
@@ -422,12 +460,12 @@ def write_kubeconfig(cloud, out, root='.'):
             os.fchmod(f.fileno(), 0o600)
             f.write(result.stdout)
         return
-    if all(machines(root).get(cloud, {}).get('facts', {}).get(name) for name in ROOM_FACTS):
-        raise Problem(f'missing ~/.kube/nucloud/{cloud}; {cloud} is reached through its Exonet room: on the '
-                      f'management workstation run make stage-credential MACHINE={cloud} FOR=<this host>')
+    if room_declared(cloud, root):
+        raise NotHeld(f'this host holds no credential for {cloud}; {cloud} is reached through its Exonet room: on the '
+                      f'management workstation run make stage-admit MACHINE={cloud} FOR=<this host>')
     text = read_fact(cloud, 'kubeconfig', secret=True)
     if not text:
-        raise Problem(f'missing ~/.kube/nucloud/{cloud} and izmm fact {cloud}/kubeconfig; '
+        raise NotHeld(f'missing ~/.kube/nucloud/{cloud} and izmm fact {cloud}/kubeconfig; '
                       f'install a scoped kubeconfig at that path or store it with izmm fact set {cloud} kubeconfig --secret')
     if not text.startswith('apiVersion'):
         raise Problem(f'izmm fact {cloud}/kubeconfig does not contain a Kubernetes configuration')
@@ -534,7 +572,7 @@ def room_check(cloud, root='.'):
     """Four independent lines for a stage reached through its Exonet room: membership, receiver,
     Kubernetes authorization, credential lifetime. Returns the number of failed lines."""
     failed = 0
-    issue = f'make stage-member MACHINE={cloud} FOR=<this host>'
+    issue = f'make stage-admit MACHINE={cloud} FOR=<this host>'
     try:
         held = membership(cloud, 'upload-token') and membership(cloud, 'exonet.yaml')
         failed += not line(bool(held), cloud, 'room membership held' if held
@@ -552,8 +590,8 @@ def room_check(cloud, root='.'):
     try:
         path = local_kubeconfig(cloud)
         if not path:
-            raise Problem(f'no ~/.kube/nucloud/{cloud}; on the management workstation run: '
-                          f'make stage-credential MACHINE={cloud} FOR=<this host>')
+            raise Problem(f'this host holds no credential; on the management workstation run: '
+                          f'make stage-admit MACHINE={cloud} FOR=<this host>')
         kube_access(path)
         line(True, cloud, 'Kubernetes authorized: can list Helm release secrets')
     except (Problem, OSError, subprocess.SubprocessError) as exc:
@@ -566,7 +604,7 @@ def room_check(cloud, root='.'):
             line(True, cloud, 'credential carries no expiry')
         elif days <= 0:
             failed += not line(False, cloud, f'credential expired {int(-days)} day(s) ago; on the management workstation '
-                                             f'run: make stage-credential MACHINE={cloud} FOR=<this host>')
+                                             f'run: make stage-admit MACHINE={cloud} FOR=<this host>')
         else:
             line(True, cloud, f'credential valid {int(days)} more day(s)')
     except (OSError, KeyError, TypeError) as exc:
@@ -605,7 +643,8 @@ def check(names, root='.'):
                 path = local_kubeconfig(cloud)
                 if path:
                     kube_access(path)
-                    credential = str(path)
+                    delivered = Path.home() / '.kube' / 'nucloud' / cloud
+                    credential = str(delivered) if delivered.is_file() else 'its izmm fact'
                 else:
                     with tempfile.TemporaryDirectory(prefix='nucloud-kc-') as d:
                         kc = Path(d) / 'kubeconfig'
@@ -646,6 +685,11 @@ def check(names, root='.'):
                 failed += not line(False, cloud, what + ' present; denied: ' + ', '.join(denied))
             else:
                 failed += not line(True, cloud, what + (' (encrypted facts), read access verified' if wanted else ''))
+        except NotHeld as exc:
+            if os.environ.get('NUCLOUD_SELECTED_STAGE'):
+                failed += not line(False, cloud, str(exc))
+            else:  # nobody asked for this stage: a host needs access only to the ones it deploys to
+                print(f'  note  {cloud:<11} no access from this host; make prereqs MACHINE={cloud} says how to get it')
         except (Problem, OSError, subprocess.SubprocessError, ValueError) as exc:
             failed += not line(False, cloud, str(exc))
     return 1 if failed else 0
@@ -689,7 +733,8 @@ def main(argv):
     elif cmd == 'socks-port' and len(args) == 1:
         print(socks_port(args[0]))
     elif cmd == 'upload' and len(args) == 1:
-        print(upload(args[0]))
+        upload(args[0])
+        print(f'{args[0]} imported the archive')
     else:
         raise Problem('usage: nucloud-cloud.py stages|production|read-only|endpoints|clouds|api <cloud>|value <cloud> <FIELD>|extra-fields|env <cloud>|kubeconfig <cloud> <path>|check <cloud>...|transport <cloud>|room <cloud>|socks-port <cloud>|upload <cloud> < archive.tar.gz')
     return 0

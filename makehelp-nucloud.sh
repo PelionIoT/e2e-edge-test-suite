@@ -33,6 +33,8 @@
 #   REPORT_PARSER=own             # tests: report cases from this repo's report-parser.py instead of nucloud-parse.py
 #   PORTAL_TARGET=required        # tests: this repo's nucloud-portal.py installs the registered portal account into the suite container
 set -euo pipefail
+# Setup installs its tools here; a shell opened before setup ran does not have them on PATH.
+export PATH="$PATH:$HOME/.local/bin"
 cd "$(dirname "${BASH_SOURCE[0]}")"
 ENV="${MACHINE:-${ENV:-}}"
 # nucloud.conf is the one settings file for a workspace: INFRA_ROOT (Nucloud and the
